@@ -1,0 +1,73 @@
+name: Build OmniRoute PR 23947 (merged)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      CI: 'true'
+      HUSKY: '0'
+      NEXT_TELEMETRY_DISABLED: '1'
+      OMNIROUTE_ALLOW_CANARY_BUILD: '1'
+      NODE_OPTIONS: --max-old-space-size=8192
+
+    steps:
+      - name: Checkout exact merged commit
+        uses: actions/checkout@v4
+        with:
+          repository: cheaper-inference/OmniRoute
+          ref: 'b4b936b1cf0d45150b7a8c67757427d85da6b233'
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24.24.0'
+
+      - name: Verify source
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "b4b936b1cf0d45150b7a8c67757427d85da6b233"
+          git log -1 --oneline
+          node --version
+          npm --version
+          node -e 'const p=require("./package.json"); if(!p.scripts?.["build:release"]) throw Error("build:release is unavailable"); console.log(p.name,p.version)'
+
+      - name: Install and build
+        run: |
+          npm ci --include=optional
+          npm run build:release
+
+      - name: Pack build and check contents
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/pr23947-merged"
+          test -f dist/server.js
+          grep -q '^b4b936b' dist/BUILD_SHA
+          npm pack --pack-destination "$RUNNER_TEMP/pr23947-merged"
+          shopt -s nullglob
+          archives=("$RUNNER_TEMP"/pr23947-merged/*.tgz)
+          test "${#archives[@]}" -eq 1
+          mv "${archives[0]}" "$RUNNER_TEMP/pr23947-merged/omniroute-pr23947-merged.tgz"
+          cd "$RUNNER_TEMP/pr23947-merged"
+          tar -tzf omniroute-pr23947-merged.tgz > "$RUNNER_TEMP/pr23947-merged-files.txt"
+          grep -Fxq 'package/dist/server.js' "$RUNNER_TEMP/pr23947-merged-files.txt"
+          grep -Fxq 'package/dist/BUILD_SHA' "$RUNNER_TEMP/pr23947-merged-files.txt"
+          sha256sum omniroute-pr23947-merged.tgz > sha256-pr23947-merged.txt
+
+      - name: Upload package
+        uses: actions/upload-artifact@v4
+        with:
+          name: omniroute-pr23947-merged-linux-x64
+          path: ${{ runner.temp }}/pr23947-merged/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
